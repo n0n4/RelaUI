@@ -19,6 +19,7 @@ namespace RelaUI.Components
 
         public bool ShowTicks = true;
         public bool ShowValueText = true;
+        public bool HandleKeyboardInput = true;
 
         // slider bar visuals
         public int BarHeight = 6;
@@ -120,17 +121,20 @@ namespace RelaUI.Components
                 Dragging = false;
             }
 
-            if (input.IsKeyFresh(Keys.Left) || input.IsKeyFresh(Keys.A))
+            if (HandleKeyboardInput)
             {
-                input.CaptureInput(Keys.Left);
-                input.CaptureInput(Keys.A);
-                SetValue(Value - Step, true);
-            }
-            else if (input.IsKeyFresh(Keys.Right) || input.IsKeyFresh(Keys.D))
-            {
-                input.CaptureInput(Keys.Right);
-                input.CaptureInput(Keys.D);
-                SetValue(Value + Step, true);
+                if (input.IsKeyFresh(Keys.Left) || input.IsKeyFresh(Keys.A))
+                {
+                    input.CaptureInput(Keys.Left);
+                    input.CaptureInput(Keys.A);
+                    SetValue(Value - Step, true);
+                }
+                else if (input.IsKeyFresh(Keys.Right) || input.IsKeyFresh(Keys.D))
+                {
+                    input.CaptureInput(Keys.Right);
+                    input.CaptureInput(Keys.D);
+                    SetValue(Value + Step, true);
+                }
             }
         }
 

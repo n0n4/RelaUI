@@ -23,6 +23,9 @@ namespace RelaUI.Input
         // they don't: A returns false, B fires
 
         public List<HotkeySave> Profile = new List<HotkeySave>();
+
+        private const int MaxScratchStrokes = 4;
+        private readonly Stack<List<Keys>> ScratchStrokes = new Stack<List<Keys>>();
         // the profile is loaded from file and used to find what Stroke to use for a given command
         // Strokes that are not found in the Profile will be stored in the empty list (List<Keys>(){ })
 
@@ -101,6 +104,137 @@ namespace RelaUI.Input
                 }
             }
             return found;
+        }
+
+        public bool IsBound(string name, string source)
+        {
+            HotkeySave hotkey = FindInProfile(name, source);
+            if (hotkey == null || hotkey.Stroke == null)
+                return false;
+
+            for (int i = 0; i < hotkey.Stroke.Count; i++)
+            {
+                if (!string.IsNullOrWhiteSpace(hotkey.Stroke[i]))
+                    return true;
+            }
+
+            return false;
+        }
+
+        // sometimes it's more convenient for the UI itself to check the hotkey
+        // the consume methods let individual components decide what happens instead of
+        // needing to work our way down from the hotkey lambda...
+        // but then the responsibility is on the components to not eat hotkey input
+        // unless they're actually focused/visible
+        public bool ConsumeHotkeyOrDefault(string name, string source, InputManager input, params Keys[] fallback)
+        {
+            return ConsumeHotkeyCore(name, source, input, fallback);
+        }
+
+        public bool ConsumeHotkey(string name, string source, InputManager input)
+        {
+            return ConsumeHotkeyCore(name, source, input, null);
+        }
+
+        private bool ConsumeHotkeyCore(string name, string source, InputManager input, Keys[] fallback)
+        {
+            HotkeySave hotkey = FindInProfile(name, source);
+            if (hotkey != null && hotkey.Stroke != null)
+            {
+                bool bound = false;
+                for (int i = 0; i < hotkey.Stroke.Count; i++)
+                {
+                    if (string.IsNullOrWhiteSpace(hotkey.Stroke[i]))
+                        continue;
+
+                    bound = true;
+                    if (TryConsumeStroke(hotkey.Stroke[i], input))
+                        return true;
+                }
+
+                if (bound)
+                    return false;
+            }
+
+            bool handled = false;
+            if (fallback != null)
+            {
+                for (int i = 0; i < fallback.Length; i++)
+                {
+                    if (input.IsKeyFresh(fallback[i]))
+                    {
+                        input.CaptureInput(fallback[i]);
+                        handled = true;
+                    }
+                }
+            }
+
+            return handled;
+        }
+
+        private bool TryConsumeStroke(string stroke, InputManager input)
+        {
+            if (string.IsNullOrWhiteSpace(stroke))
+                return false;
+
+            List<Keys> keys = ScratchStrokes.Count > 0
+                ? ScratchStrokes.Pop()
+                : new List<Keys>(8);
+
+            keys.Clear();
+
+            try
+            {
+                if (!TryReadStroke(stroke, keys) || keys.Count == 0)
+                    return false;
+
+                for (int i = 0; i < keys.Count; i++)
+                {
+                    if (!input.KeyDown(keys[i]))
+                        return false;
+                }
+
+                if (!input.IsKeyFresh(keys[keys.Count - 1]))
+                    return false;
+
+                for (int i = 0; i < keys.Count; i++)
+                    input.CaptureInput(keys[i]);
+
+                return true;
+            }
+            finally
+            {
+                keys.Clear();
+                if (ScratchStrokes.Count < MaxScratchStrokes)
+                    ScratchStrokes.Push(keys);
+            }
+        }
+
+        private static bool TryReadStroke(string stroke, List<Keys> keys)
+        {
+            ReadOnlySpan<char> remaining = stroke.AsSpan();
+
+            while (!remaining.IsEmpty)
+            {
+                int dash = remaining.IndexOf('-');
+                ReadOnlySpan<char> part = dash < 0 ? remaining : remaining.Slice(0, dash);
+                part = part.Trim();
+
+                if (!part.IsEmpty)
+                {
+                    if (!Enum.TryParse(part, out Keys key))
+                        return false;
+
+                    keys.Add(key);
+                }
+
+                if (dash < 0)
+                    break;
+
+                remaining = remaining.Slice(dash + 1);
+            }
+
+            return true;
         }
 
         private List<Keys> SortKeys(List<Keys> ks)
