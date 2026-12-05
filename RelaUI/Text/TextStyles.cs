@@ -91,6 +91,52 @@ namespace RelaUI.Text
             ChunkWidths.Clear();
         }
 
+        public int GetStyleAt(int charIndex)
+        {
+            if (StyleSwitchIndices == null || StyleSwitchIndices.Count == 0)
+                return -1;
+
+            int lo = 0;
+            int hi = StyleSwitchIndices.Count - 1;
+            int found = 0;
+            while (lo <= hi)
+            {
+                int mid = lo + (hi - lo) / 2;
+                if (StyleSwitchIndices[mid] <= charIndex)
+                {
+                    found = mid;
+                    lo = mid + 1;
+                }
+                else
+                {
+                    hi = mid - 1;
+                }
+            }
+            if (found >= StyleSwitchStyles.Count)
+                return -1;
+            return StyleSwitchStyles[found];
+        }
+
+        public bool TryGetStyleAt(int charIndex, out RelaFont font, out TextSettings settings)
+        {
+            int style = GetStyleAt(charIndex);
+            if (style < 0 || style >= Styles.Count || style >= Fonts.Count)
+            {
+                font = null;
+                settings = null;
+                return false;
+            }
+
+            font = Fonts[style];
+            settings = Styles[style];
+            return font != null && settings != null;
+        }
+
+        public bool IsVisibleAt(int charIndex)
+        {
+            return TryGetStyleAt(charIndex, out _, out _);
+        }
+
         public TextStyles Adjust(int offset)
         {
             return Adjust(offset, null);

@@ -244,7 +244,7 @@ namespace RelaUI.Text
         {
             string text = render.Render(font);
             List<string> outs = new List<string>();
-            FitToBox(font, text, w, h, settings, outs, splitwords);
+            FitToBoxInternal(font, text, w, h, settings, null, outs, splitwords, null);
             return outs;
         }
 
@@ -252,16 +252,46 @@ namespace RelaUI.Text
             List<string> output, bool splitwords = false)
         {
             string text = render.Render(font);
-            FitToBox(font, text, w, h, settings, output, splitwords);
+            FitToBoxInternal(font, text, w, h, settings, null, output, splitwords, null);
         }
 
-        private static void FitToBox(RelaFont font, string text, int w, int h, TextSettings settings,
-            List<string> outs, bool splitwords = false)
+        public static List<string> FitToBox(RelaFont font, RenderedText render, int w, int h, TextSettings settings,
+            TextStyles styles, bool splitwords = false, List<int> lineStarts = null)
+        {
+            string text = render.Render(font);
+            List<string> outs = new List<string>();
+            FitToBoxInternal(font, text, w, h, settings, styles, outs, splitwords, lineStarts);
+            return outs;
+        }
+
+        public static void FitToBox(RelaFont font, RenderedText render, int w, int h, TextSettings settings,
+            TextStyles styles, List<string> output, bool splitwords = false, List<int> lineStarts = null)
+        {
+            string text = render.Render(font);
+            FitToBoxInternal(font, text, w, h, settings, styles, output, splitwords, lineStarts);
+        }
+
+        public static void FitToBox(RelaFont font, string text, int w, int h, TextSettings settings,
+            TextStyles styles, List<string> output, bool splitwords = false, List<int> lineStarts = null)
+        {
+            FitToBoxInternal(font, text, w, h, settings, styles, output, splitwords, lineStarts);
+        }
+
+        private static void FitToBoxInternal(RelaFont font, string text, int w, int h, TextSettings settings,
+            TextStyles styles, List<string> outs, bool splitwords, List<int> lineStarts)
         {
             outs.Clear();
+            lineStarts?.Clear();
+
+            void AddLine(string line, int start)
+            {
+                outs.Add(line);
+                lineStarts?.Add(start);
+            }
+
             if (text.Length <= 1)
             {
-                outs.Add(text);
+                AddLine(text, 0);
                 return;
             }
             int currentwidth = 0;
@@ -270,7 +300,15 @@ namespace RelaUI.Text
             int c = 0;
             while (c < text.Length)
             {
-                if (text[c] == ' ')
+                RelaFont charFont = font;
+                TextSettings charSettings = settings;
+                bool visible = true;
+                if (styles != null)
+                {
+                    visible = styles.TryGetStyleAt(c, out charFont, out charSettings);
+                }
+
+                if (visible && text[c] == ' ')
                 {
                     lastspace = c;
                 }
@@ -281,7 +319,7 @@ namespace RelaUI.Text
                 // don't check width for low surrogates
                 string check;
                 int width = 0;
-                if (!char.IsLowSurrogate(text[c]))
+                if (visible && !char.IsLowSurrogate(text[c]))
                 {
                     if (char.IsHighSurrogate(text[c]))
                     {
@@ -295,11 +333,11 @@ namespace RelaUI.Text
                     }
                     if (check[0] == '\t')
                     {
-                        width = GetWidth(font, Tab, settings);
+                        width = GetWidth(charFont, Tab, charSettings, currentwidth);
                     }
                     else if (check[0] != '\n')
                     {
-                        width = GetWidth(font, check, settings);
+                        width = GetWidth(charFont, check, charSettings, currentwidth);
                     }
                 }
 
@@ -307,48 +345,53 @@ namespace RelaUI.Text
                 {
                     // force new line
                     if (c - cstart <= 0) // case where you have two \n in a row
-                        outs.Add("");
+                        AddLine("", cstart);
                     else
-                        outs.Add(text.Substring(cstart, c - cstart));
+                        AddLine(text.Substring(cstart, c - cstart), cstart);
                     cstart = c + 1;
                     currentwidth = 0;
                 }
-                else if (currentwidth != 0 && currentwidth + width > w)
+                else if (visible && currentwidth != 0 && currentwidth + width > w)
                 {
                     // we're in excess, so we need to move to a new line
                     if (splitwords || lastspace <= cstart) // failsafe, if the word is too long split it anyways
                     {
-                        string line = string.Empty;
-                        if ((c - 2) - cstart > 0)
+                        int lineStart = cstart;
+                        int breakEnd = c - 2;
+                        if (breakEnd <= cstart)
+                            breakEnd = c - 1;
+
+                        // don't split a control sequence
+                        if (styles != null)
                         {
-                            line = text.Substring(cstart, (c - 2) - cstart);// + "-"
-                            cstart = c - 2;
+                            while (breakEnd > cstart && !styles.IsVisibleAt(breakEnd - 1))
+                                breakEnd--;
                         }
-                        else
-                        {
-                            line = text.Substring(cstart, 1);
-                            cstart = c - 1;
-                        }
-                        if (line[line.Length - 1] != ' ')
+                        if (breakEnd <= cstart)
+                            breakEnd = Math.Min(cstart + 1, text.Length);
+
+                        string line = text.Substring(cstart, breakEnd - cstart);
+                        cstart = breakEnd;
+                        if (line.Length > 0 && line[line.Length - 1] != ' ')
                         {
                             line += "-";
                         }
-                        outs.Add(line);
+                        AddLine(line, lineStart);
 
                         currentwidth = 0;
                         if (c - cstart > 0)
                         {
-                            currentwidth = GetWidth(font, text.Substring(cstart, c - cstart), settings);
+                            currentwidth = GetWidthStyled(font, text, cstart, c, settings, styles);
                         }
                     }
                     else
                     {
-                        outs.Add(text.Substring(cstart, lastspace - cstart));
+                        AddLine(text.Substring(cstart, lastspace - cstart), cstart);
                         cstart = lastspace + 1;
                         currentwidth = 0;
                         if (c - cstart > 0)
                         {
-                            currentwidth = GetWidth(font, text.Substring(cstart, c - cstart), settings);
+                            currentwidth = GetWidthStyled(font, text, cstart, c, settings, styles);
                         }
                     }
                 }
@@ -358,7 +401,149 @@ namespace RelaUI.Text
                 }
                 c++;
             }
-            outs.Add(text.Substring(cstart));
+            AddLine(text.Substring(cstart), cstart);
+        }
+
+        private static int GetCharWidth(RelaFont font, string text, int index, int end,
+            TextSettings settings, TextStyles styles, int prevWidth)
+        {
+            RelaFont charFont = font;
+            TextSettings charSettings = settings;
+            if (styles != null && !styles.TryGetStyleAt(index, out charFont, out charSettings))
+                return 0;
+            if (char.IsLowSurrogate(text[index]))
+                return 0;
+
+            string check;
+            if (char.IsHighSurrogate(text[index]))
+            {
+                check = index + 1 < end
+                    ? GetSurrogatesToString(text[index], text[index + 1])
+                    : GetCharToString(text[index]);
+            }
+            else
+            {
+                check = GetCharToString(text[index]);
+            }
+
+            if (check[0] == '\t')
+                return GetWidth(charFont, Tab, charSettings, prevWidth);
+            if (check[0] == '\n')
+                return 0;
+            return GetWidth(charFont, check, charSettings, prevWidth);
+        }
+
+        private static int GetWidthStyled(RelaFont font, string text, int start, int end,
+            TextSettings settings, TextStyles styles)
+        {
+            int sum = 0;
+            for (int i = start; i < end; i++)
+            {
+                sum += GetCharWidth(font, text, i, end, settings, styles, sum);
+            }
+            return sum;
+        }
+
+        public static string GetVisibleText(string text, TextStyles styles)
+        {
+            if (styles == null || string.IsNullOrEmpty(text))
+                return text ?? string.Empty;
+
+            StringBuilder sb = new StringBuilder(text.Length);
+            for (int i = 0; i < text.Length; i++)
+            {
+                if (!char.IsLowSurrogate(text[i])
+                    && !styles.TryGetStyleAt(i, out _, out _))
+                {
+                    continue;
+                }
+
+                sb.Append(text[i]);
+            }
+            return sb.ToString();
+        }
+
+        public static string TruncateToWidth(RelaFont font, string text, int width,
+            TextSettings settings, TextStyles styles, string ellipsis = "...")
+        {
+            if (string.IsNullOrEmpty(text))
+                return text;
+
+            if (GetWidthStyled(font, text, 0, text.Length, settings, styles) <= width)
+                return text;
+
+            RelaFont ellipsisFont = font;
+            TextSettings ellipsisSettings = settings;
+            if (styles != null)
+            {
+                int lastVisible = text.Length - 1;
+                while (lastVisible >= 0 && !styles.TryGetStyleAt(lastVisible, out _, out _))
+                    lastVisible--;
+                if (lastVisible >= 0)
+                    styles.TryGetStyleAt(lastVisible, out ellipsisFont, out ellipsisSettings);
+            }
+
+            int ellipsisWidth = GetWidth(ellipsisFont, ellipsis, ellipsisSettings);
+            int available = width - ellipsisWidth;
+            if (available <= 0)
+                return ellipsis;
+
+            int FindEnd(int availableWidth)
+            {
+                int result = 0;
+                int running = 0;
+                for (int i = 0; i < text.Length; i++)
+                {
+                    int charWidth = GetCharWidth(font, text, i, text.Length, settings, styles, running);
+                    if (running + charWidth > availableWidth)
+                        break;
+                    running += charWidth;
+                    result = i + 1;
+                }
+                return result;
+            }
+
+            int end = FindEnd(available);
+
+            // the ellipsis gets the style at the cut point, so measure it with that style 
+            if (styles != null && end > 0)
+            {
+                int styleIndex = end - 1;
+                while (styleIndex >= 0 && !styles.TryGetStyleAt(styleIndex, out _, out _))
+                    styleIndex--;
+                if (styleIndex >= 0
+                    && styles.TryGetStyleAt(styleIndex, out RelaFont refinedFont, out TextSettings refinedSettings))
+                {
+                    int refinedEllipsisWidth = GetWidth(refinedFont, ellipsis, refinedSettings);
+                    if (refinedEllipsisWidth != ellipsisWidth)
+                    {
+                        ellipsisWidth = refinedEllipsisWidth;
+                        available = width - ellipsisWidth;
+                        if (available <= 0)
+                            return ellipsis;
+                        end = FindEnd(available);
+                    }
+                }
+            }
+
+            // don't cut a surrogate pair in half
+            while (end > 0 && end < text.Length && char.IsLowSurrogate(text[end]))
+                end--;
+
+            // don't split a style control sequence
+            if (styles != null)
+            {
+                while (end > 0 && !styles.IsVisibleAt(end - 1))
+                    end--;
+            }
+
+            while (end > 0 && char.IsWhiteSpace(text[end - 1]))
+                end--;
+
+            if (end <= 0)
+                return ellipsis;
+
+            return text.Substring(0, end) + ellipsis;
         }
 
         public static string GetCharToString(char c)

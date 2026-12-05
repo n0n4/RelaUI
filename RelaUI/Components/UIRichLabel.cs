@@ -36,7 +36,10 @@ namespace RelaUI.Components
                 if (value != RenderedText.Text)
                 {
                     RenderedText.Text = value;
-                    ComputeStyles();
+                    if (SFont != null)
+                        ProcessText();
+                    else
+                        ComputeStyles();
                 }
             }
         }
@@ -54,6 +57,8 @@ namespace RelaUI.Components
 
         private ITextStyler TextStyler = null;
         private List<TextStyles> ComputedStyles = new List<TextStyles>();
+        private TextStyles LayoutStyles = null;
+        private List<int> LineStarts = new List<int>();
 
         public UIRichLabel(float x, float y, int w, int h, string text, ITextStyler styler,
             string font = "", int? fontsize = null, bool autoheight = true)
@@ -89,12 +94,29 @@ namespace RelaUI.Components
         {
             if (SFont == null)
                 return;
-            TextHelper.FitToBox(SFont, RenderedText, Width, Height, FontSettings, TextLines, TextSplitWords);
+
+            bool styled = TextStyler != null;
+            if (styled)
+            {
+                string raw = RenderedText.Render(SFont);
+                TextStyler.PreStyling();
+                LayoutStyles = TextStyler.GetTextStyles(SFont, raw, FontSettings, 0, LayoutStyles);
+                TextStyler.PostStyling();
+
+                TextHelper.FitToBox(SFont, raw, Width, Height, FontSettings, LayoutStyles, TextLines, TextSplitWords, LineStarts);
+            }
+            else
+            {
+                TextHelper.FitToBox(SFont, RenderedText, Width, Height, FontSettings, TextLines, TextSplitWords);
+                LineStarts.Clear();
+            }
 
             if (TextOneLineOnly)
             {
                 while (TextLines.Count > 1)
                     TextLines.RemoveAt(TextLines.Count - 1);
+                while (LineStarts.Count > TextLines.Count)
+                    LineStarts.RemoveAt(LineStarts.Count - 1);
             }
 
             if (AutoHeight)
@@ -104,9 +126,14 @@ namespace RelaUI.Components
             while (TextLines.Count * SFont.LineSpacing > Height)
             {
                 TextLines.RemoveAt(TextLines.Count - 1);
+                if (LineStarts.Count > TextLines.Count)
+                    LineStarts.RemoveAt(LineStarts.Count - 1);
             }
 
-            ComputeStyles();
+            if (styled)
+                ComputeStylesFromLayout();
+            else
+                ComputeStyles();
         }
 
         public override int GetWidth()
@@ -124,8 +151,13 @@ namespace RelaUI.Components
             if (!Initialized)
                 throw new Exception("Tried to get Text Width while uninitialized");
 
+            if (TextLines.Count == 0)
+                return 0;
+
             // unsafe justification: comes from renderedText
-            return TextHelper.GetWidthMultiStylesUnsafe(SFont, TextLines[0], ComputedStyles[0]);
+            if (ComputedStyles.Count > 0 && ComputedStyles[0] != null)
+                return TextHelper.GetWidthMultiStylesUnsafe(SFont, TextLines[0], ComputedStyles[0]);
+            return TextHelper.GetWidthUnsafe(SFont, TextLines[0], FontSettings);
         }
 
         protected override void SelfRender(float elapsedms, GraphicsDevice g, SpriteBatch sb, InputManager input, float dx, float dy)
@@ -145,7 +177,31 @@ namespace RelaUI.Components
         public void SetTextStyler(ITextStyler styler)
         {
             TextStyler = styler;
-            ComputeStyles(); // recompute styles with the new styler
+            if (SFont != null)
+                ProcessText(); // recompute styles with the new styler
+        }
+
+        private void ComputeStylesFromLayout()
+        {
+            if (SFont == null || LayoutStyles == null)
+                return;
+
+            if (ComputedStyles.Count > TextLines.Count)
+                ComputedStyles.RemoveRange(TextLines.Count, ComputedStyles.Count - TextLines.Count);
+
+            for (int i = 0; i < TextLines.Count; i++)
+            {
+                TextStyles existing = i < ComputedStyles.Count && !ReferenceEquals(ComputedStyles[i], DefaultTextStyles)
+                    ? ComputedStyles[i]
+                    : null;
+                int start = i < LineStarts.Count ? LineStarts[i] : 0;
+                TextStyles styles = LayoutStyles.Adjust(start, existing);
+
+                if (i < ComputedStyles.Count)
+                    ComputedStyles[i] = styles;
+                else
+                    ComputedStyles.Add(styles);
+            }
         }
 
         private TextStyles DefaultTextStyles = new TextStyles(new List<TextSettings>() { null }, new List<int>() { 0 }, new List<int>() { 0 }, new List<RelaFont>() { null });

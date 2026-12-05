@@ -49,7 +49,12 @@ namespace RelaUI.Components
 
         public bool Centered = false;
         public bool RightAligned = false; // todo: should probably deprecate these and make this use an EAlignment
+        // if true, TextOneLineOnly will add an ellipsis at end if we need to truncate
+        public bool TextOneLineEllipsis = false;
         private List<float> LineWidths = new List<float>();
+
+        private TextStyles LayoutStyles = null;
+        private List<int> LineStarts = new List<int>();
 
         public UILabel(float x, float y, int w, int h, string text, string font = "", int? fontsize = null,
             bool autoheight = true)
@@ -82,12 +87,35 @@ namespace RelaUI.Components
         {
             if (SFont == null)
                 return;
-            TextHelper.FitToBox(SFont, RenderedText, Width, Height, FontSettings, TextLines, TextSplitWords);
+
+            bool styled = TextStyler != null;
+            string raw = null;
+            bool truncated = false;
+
+            if (styled)
+            {
+                // styles must be computed for the whole text before fitting
+                raw = RenderedText.Render(SFont);
+                TextStyler.PreStyling();
+                LayoutStyles = TextStyler.GetTextStyles(SFont, raw, FontSettings, 0, LayoutStyles);
+                TextStyler.PostStyling();
+
+                TextHelper.FitToBox(SFont, raw, Width, Height, FontSettings, LayoutStyles, TextLines, TextSplitWords, LineStarts);
+            }
+            else
+            {
+                TextHelper.FitToBox(SFont, RenderedText, Width, Height, FontSettings, TextLines, TextSplitWords);
+                LineStarts.Clear();
+            }
 
             if (TextOneLineOnly)
             {
+                if (TextLines.Count > 1)
+                    truncated = true;
                 while (TextLines.Count > 1)
                     TextLines.RemoveAt(TextLines.Count - 1);
+                while (LineStarts.Count > TextLines.Count)
+                    LineStarts.RemoveAt(LineStarts.Count - 1);
             }
 
             if (AutoHeight)
@@ -97,10 +125,33 @@ namespace RelaUI.Components
             while (TextLines.Count * SFont.LineSpacing > Height)
             {
                 TextLines.RemoveAt(TextLines.Count - 1);
+                if (LineStarts.Count > TextLines.Count)
+                    LineStarts.RemoveAt(LineStarts.Count - 1);
             }
 
-            // try to update styling
-            ComputeStyles();
+            if (styled)
+            {
+                ComputeStylesFromLayout();
+
+                if (TextOneLineEllipsis && truncated && TextLines.Count == 1 && raw != null)
+                {
+                    string ellipsisText = TextHelper.TruncateToWidth(SFont, raw, Width, FontSettings, LayoutStyles);
+                    if (ellipsisText != raw)
+                    {
+                        TextLines[0] = ellipsisText;
+                        if (LineStarts.Count == 0)
+                            LineStarts.Add(0);
+                        else
+                            LineStarts[0] = 0;
+                        ComputeStylesFromLayout();
+                    }
+                }
+            }
+            else
+            {
+                // try to update styling
+                ComputeStyles();
+            }
         }
 
         public override int GetWidth()
@@ -169,7 +220,50 @@ namespace RelaUI.Components
         public void SetTextStyler(ITextStyler styler)
         {
             TextStyler = styler;
-            ComputeStyles(); // recompute styles with the new styler
+            if (SFont != null)
+                ProcessText(); // recompute styles with the new styler
+        }
+
+        // the text with any invisible style control characters removed
+        public string GetVisibleText(int line)
+        {
+            if (line < 0 || line >= TextLines.Count)
+                return string.Empty;
+            if (line >= ComputedStyles.Count || ComputedStyles[line] == null)
+                return TextLines[line];
+            return TextHelper.GetVisibleText(TextLines[line], ComputedStyles[line]);
+        }
+
+        public string GetVisibleText()
+        {
+            return GetVisibleText(0);
+        }
+
+        private void ComputeStylesFromLayout()
+        {
+            if (SFont == null || LayoutStyles == null)
+                return;
+
+            if (ComputedStyles.Count > TextLines.Count)
+                ComputedStyles.RemoveRange(TextLines.Count, ComputedStyles.Count - TextLines.Count);
+            LineWidths.Clear();
+
+            for (int i = 0; i < TextLines.Count; i++)
+            {
+                TextStyles existing = i < ComputedStyles.Count && !ReferenceEquals(ComputedStyles[i], DefaultTextStyles)
+                    ? ComputedStyles[i]
+                    : null;
+                int start = i < LineStarts.Count ? LineStarts[i] : 0;
+                TextStyles styles = LayoutStyles.Adjust(start, existing);
+
+                if (i < ComputedStyles.Count)
+                    ComputedStyles[i] = styles;
+                else
+                    ComputedStyles.Add(styles);
+
+                if ((Centered || RightAligned) && Initialized)
+                    LineWidths.Add(GetTextWidth(i));
+            }
         }
 
         private TextStyles DefaultTextStyles = new TextStyles(new List<TextSettings>() { null }, new List<int>() { 0 }, new List<int>() { 0 }, new List<RelaFont>() { null });

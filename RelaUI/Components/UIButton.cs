@@ -56,6 +56,8 @@ namespace RelaUI.Components
         private ITextStyler TextStyler = null;
         private List<TextStyles> ComputedStyles = new List<TextStyles>();
         private TextStyles DefaultTextStyles = new TextStyles(new List<TextSettings>() { null }, new List<int>() { 0 }, new List<int>() { 0 }, new List<RelaFont>() { null });
+        private TextStyles LayoutStyles = null;
+        private List<int> LineStarts = new List<int>();
 
         public int PressedTimer = 0;
 
@@ -145,20 +147,75 @@ namespace RelaUI.Components
             if (SFont == null)
                 return;
 
-            TextHelper.FitToBox(SFont, RenderedText, Width, Height, FontSettings, TextLines, TextSplitWords);
+            bool styled = TextStyler != null;
+            if (styled)
+            {
+                string raw = RenderedText.Render(SFont);
+                TextStyler.PreStyling();
+                LayoutStyles = TextStyler.GetTextStyles(SFont, raw, FontSettings, 0, LayoutStyles);
+                TextStyler.PostStyling();
+
+                TextHelper.FitToBox(SFont, raw, Width, Height, FontSettings, LayoutStyles, TextLines, TextSplitWords, LineStarts);
+            }
+            else
+            {
+                TextHelper.FitToBox(SFont, RenderedText, Width, Height, FontSettings, TextLines, TextSplitWords);
+                LineStarts.Clear();
+            }
+
             while (TextLines.Count * SFont.LineSpacing > Height)
             {
                 TextLines.RemoveAt(TextLines.Count - 1);
+                if (LineStarts.Count > TextLines.Count)
+                    LineStarts.RemoveAt(LineStarts.Count - 1);
             }
 
-            if (TextStyler != null)
+            if (styled)
+                ComputeStylesFromLayout();
+            else
                 ComputeStyles();
         }
 
         public void SetTextStyler(ITextStyler styler)
         {
             TextStyler = styler;
-            ComputeStyles();
+            if (SFont != null)
+                ProcessText();
+        }
+
+        private void RefreshStyles()
+        {
+            if (TextStyler == null || SFont == null)
+                return;
+
+            string raw = RenderedText.Render(SFont);
+            TextStyler.PreStyling();
+            LayoutStyles = TextStyler.GetTextStyles(SFont, raw, FontSettings, 0, LayoutStyles);
+            TextStyler.PostStyling();
+            ComputeStylesFromLayout();
+        }
+
+        private void ComputeStylesFromLayout()
+        {
+            if (SFont == null || LayoutStyles == null)
+                return;
+
+            if (ComputedStyles.Count > TextLines.Count)
+                ComputedStyles.RemoveRange(TextLines.Count, ComputedStyles.Count - TextLines.Count);
+
+            for (int i = 0; i < TextLines.Count; i++)
+            {
+                TextStyles existing = i < ComputedStyles.Count && !ReferenceEquals(ComputedStyles[i], DefaultTextStyles)
+                    ? ComputedStyles[i]
+                    : null;
+                int start = i < LineStarts.Count ? LineStarts[i] : 0;
+                TextStyles styles = LayoutStyles.Adjust(start, existing);
+
+                if (i < ComputedStyles.Count)
+                    ComputedStyles[i] = styles;
+                else
+                    ComputedStyles.Add(styles);
+            }
         }
 
         private void ComputeStyles()
@@ -169,8 +226,6 @@ namespace RelaUI.Components
             if (ComputedStyles.Count > TextLines.Count)
                 ComputedStyles.RemoveRange(TextLines.Count, ComputedStyles.Count - TextLines.Count);
 
-            if (TextStyler != null)
-                TextStyler.PreStyling();
             for (int i = 0; i < TextLines.Count; i++)
             {
                 TextStyles styles;
@@ -193,8 +248,6 @@ namespace RelaUI.Components
                 else
                     ComputedStyles.Add(styles);
             }
-            if (TextStyler != null)
-                TextStyler.PostStyling();
         }
 
         public override int GetWidth()
@@ -276,7 +329,7 @@ namespace RelaUI.Components
 
                 FontSettings.Color = tc;
                 if (TextStyler != null)
-                    ComputeStyles();
+                    RefreshStyles();
 
                 for (int i = 0; i < TextLines.Count; i++)
                 {
