@@ -32,6 +32,7 @@ namespace RelaUI.Input
         private Keys[] ActiveStroke = new Keys[8];
         private int ActiveStrokeCount = 0;
         private Keys[] ActiveStrokeSorted = new Keys[8];
+        private readonly Keys[] SingleKeyStroke = new Keys[1];
 
 
         public HotkeyManager(Action<string> errorLogCallback = null)
@@ -119,6 +120,124 @@ namespace RelaUI.Input
             }
 
             return false;
+        }
+
+        public List<List<Keys>> GetHotkeyStrokes(string name, string source, params Keys[] fallback)
+        {
+            HotkeySave hotkey = FindInProfile(name, source);
+            List<List<Keys>> strokes = new List<List<Keys>>();
+
+            if (hotkey == null || hotkey.Stroke == null)
+            {
+                if (fallback != null)
+                {
+                    foreach (Keys key in fallback)
+                        strokes.Add(new List<Keys>() { key });
+                }
+
+                return strokes;
+            }
+
+            foreach (List<Keys> stroke in hotkey.GetStroke())
+            {
+                if (stroke.Count > 0)
+                    strokes.Add(stroke);
+            }
+
+            return strokes;
+        }
+
+        public bool IsHotkeyDown(string name, string source, InputManager input, params Keys[] fallback)
+        {
+            foreach (List<Keys> stroke in GetHotkeyStrokes(name, source, fallback))
+            {
+                bool held = true;
+                foreach (Keys key in stroke)
+                {
+                    if (!input.KeyDown(key))
+                    {
+                        held = false;
+                        break;
+                    }
+                }
+
+                if (held)
+                    return true;
+            }
+
+            return false;
+        }
+
+        public bool IsHotkeyPressed(string name, string source, InputManager input, params Keys[] fallback)
+        {
+            foreach (List<Keys> stroke in GetHotkeyStrokes(name, source, fallback))
+            {
+                bool held = true;
+                bool pressed = false;
+                foreach (Keys key in stroke)
+                {
+                    if (!input.KeyDown(key))
+                    {
+                        held = false;
+                        break;
+                    }
+
+                    if (input.KeyPressed(key))
+                        pressed = true;
+                }
+
+                if (held && pressed)
+                    return true;
+            }
+
+            return false;
+        }
+
+        public bool IsHotkeyFresh(string name, string source, InputManager input, params Keys[] fallback)
+        {
+            foreach (List<Keys> stroke in GetHotkeyStrokes(name, source, fallback))
+            {
+                bool held = true;
+                bool fresh = false;
+                foreach (Keys key in stroke)
+                {
+                    if (!input.KeyDown(key))
+                    {
+                        held = false;
+                        break;
+                    }
+
+                    if (input.IsKeyFresh(key))
+                        fresh = true;
+                }
+
+                if (held && fresh)
+                    return true;
+            }
+
+            return false;
+        }
+
+        public void CaptureHotkey(string name, string source, InputManager input, params Keys[] fallback)
+        {
+            foreach (List<Keys> stroke in GetHotkeyStrokes(name, source, fallback))
+            {
+                bool held = true;
+                foreach (Keys key in stroke)
+                {
+                    if (!input.KeyDown(key))
+                    {
+                        held = false;
+                        break;
+                    }
+                }
+
+                if (!held)
+                    continue;
+
+                foreach (Keys key in stroke)
+                    input.CaptureInput(key);
+            }
         }
 
         // sometimes it's more convenient for the UI itself to check the hotkey
@@ -314,22 +433,62 @@ namespace RelaUI.Input
                     ActiveStrokeSorted[i] = k;
             }
 
-            // now check the stroke tree
+            // exact strokes (including combos) take priority
             List<HotkeyResult> results = SearchStrokeTree(ActiveStrokeSorted, ActiveStrokeCount);
-            if (results != null)
+            if (TryProcessResults(results, ActiveStrokeSorted, ActiveStrokeCount, elapsedms, input))
+                return;
+
+            // if several keys are held/pressed at once and there is no exact combo,
+            // still allow each fresh single-key hotkey to fire
+            if (ActiveStrokeCount < 2)
+                return;
+
+            // unless it's a modifier
+            for (int i = 0; i < ActiveStrokeCount; i++)
             {
-                foreach (HotkeyResult h in results)
+                if (IsModifierKey(ActiveStroke[i]))
+                    return;
+            }
+
+            for (int i = 0; i < ActiveStrokeCount; i++)
+            {
+                Keys key = ActiveStroke[i];
+                if (!input.IsKeyFresh(key))
+                    continue;
+
+                SingleKeyStroke[0] = key;
+                List<HotkeyResult> singleResults = SearchStrokeTree(SingleKeyStroke, 1);
+                TryProcessResults(singleResults, SingleKeyStroke, 1, elapsedms, input);
+            }
+        }
+
+        private bool TryProcessResults(List<HotkeyResult>? results, Keys[] keys, int keyCount,
+            float elapsedms, InputManager input)
+        {
+            if (results == null)
+                return false;
+
+            foreach (HotkeyResult h in results)
+            {
+                if (HotkeyFunctions.TryGetValue(h.Source, out Dictionary<string, Func<float, InputManager, Keys[], int, bool>> dict)
+                    && dict.TryGetValue(h.Name, out Func<float, InputManager, Keys[], int, bool> func)
+                    && func(elapsedms, input, keys, keyCount))
                 {
-                    if (HotkeyFunctions.TryGetValue(h.Source, out Dictionary<string, Func<float, InputManager, Keys[], int, bool>> dict)
-                        && dict.TryGetValue(h.Name, out Func<float, InputManager, Keys[], int, bool> func)
-                        && func(elapsedms, input, ActiveStrokeSorted, ActiveStrokeCount))
-                    {
-                        for (int i = 0; i < ActiveStrokeCount; i++)
-                            input.CaptureInput(ActiveStrokeSorted[i]);
-                        break;
-                    }
+                    for (int i = 0; i < keyCount; i++)
+                        input.CaptureInput(keys[i]);
+                    return true;
                 }
             }
+
+            return false;
+        }
+
+        private static bool IsModifierKey(Keys key)
+        {
+            return key == Keys.LeftShift || key == Keys.RightShift
+                || key == Keys.LeftControl || key == Keys.RightControl
+                || key == Keys.LeftAlt || key == Keys.RightAlt
+                || key == Keys.LeftWindows || key == Keys.RightWindows;
         }
 
         public void Save(string path)
