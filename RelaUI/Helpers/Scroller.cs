@@ -28,6 +28,7 @@ namespace RelaUI.Helpers
         public int ScrollWidth = 0;
         public int ScrollHeight = 0;
         public int ScrollSize = 8; // pixel size of the scroll bar
+        public bool HandlesKeyboard = true; // set false when the owner handles navigation keys
 
         public Func<int> GetWidth;
         public Func<int> GetHeight;
@@ -101,41 +102,44 @@ namespace RelaUI.Helpers
 
         private void HandleInput(float elapsedms, InputManager input)
         {
-            if (input.IsKeyFresh(Keys.Up))
+            if (HandlesKeyboard)
             {
-                input.CaptureInput(Keys.Up);
-                OffsetY -= 5;
-                if (OffsetY < 0)
+                if (input.IsKeyFresh(Keys.Up))
                 {
-                    OffsetY = 0;
+                    input.CaptureInput(Keys.Up);
+                    OffsetY -= 5;
+                    if (OffsetY < 0)
+                    {
+                        OffsetY = 0;
+                    }
                 }
-            }
-            if (input.IsKeyFresh(Keys.Down))
-            {
-                input.CaptureInput(Keys.Down);
-                OffsetY += 5;
-                if (OffsetY > GetScrollYMax())
+                if (input.IsKeyFresh(Keys.Down))
                 {
-                    OffsetY = GetScrollYMax();
+                    input.CaptureInput(Keys.Down);
+                    OffsetY += 5;
+                    if (OffsetY > GetScrollYMax())
+                    {
+                        OffsetY = GetScrollYMax();
+                    }
                 }
-            }
-            if (input.IsKeyFresh(Keys.Left))
-            {
-                input.CaptureInput(Keys.Left);
-                OffsetX -= 5;
-                if (OffsetX < 0)
+                if (input.IsKeyFresh(Keys.Left))
                 {
-                    OffsetX = 0;
+                    input.CaptureInput(Keys.Left);
+                    OffsetX -= 5;
+                    if (OffsetX < 0)
+                    {
+                        OffsetX = 0;
+                    }
                 }
-            }
-            if (input.IsKeyFresh(Keys.Right))
-            {
-                input.CaptureInput(Keys.Right);
-                int width = GetWidth();
-                OffsetX += 5;
-                if (OffsetX > ScrollWidth - width)
+                if (input.IsKeyFresh(Keys.Right))
                 {
-                    OffsetX = ScrollWidth - width;
+                    input.CaptureInput(Keys.Right);
+                    int width = GetWidth();
+                    OffsetX += 5;
+                    if (OffsetX > ScrollWidth - width)
+                    {
+                        OffsetX = ScrollWidth - width;
+                    }
                 }
             }
 
